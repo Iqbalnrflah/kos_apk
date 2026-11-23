@@ -1,71 +1,141 @@
+
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'detail_tagihan.dart';
-import 'propil_penghuni.dart';
+import 'package:http/http.dart' as http;
 
-class TagihanPenghuniPage extends StatelessWidget {
+import 'detail_tagihan.dart';
+
+class TagihanPenghuniPage extends StatefulWidget {
+  const TagihanPenghuniPage({super.key});
+
+  @override
+  State<TagihanPenghuniPage> createState() => _TagihanPenghuniPageState();
+}
+
+class _TagihanPenghuniPageState extends State<TagihanPenghuniPage> {
   static const Color warnaMerah = Color(0xFF9E182B);
   static const Color warnaAbu = Color(0xFFF2F2F2);
 
-  static const List<String> _namaBulan = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
-    'Jul', 'Ags', 'Sep', 'Okt', 'Nov', 'Des',
-  ];
+  static const String backendUrl =
+      'https://kosback-production.up.railway.app';
 
-  Widget buildProfileIcon(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) {
-      return CircleAvatar(
-        radius: 18,
-        child: Icon(Icons.person),
-      );
-    }
-    return StreamBuilder<DocumentSnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .snapshots(),
-      builder: (context, snapshot) {
-        if (!snapshot.hasData) {
-          return CircleAvatar(
-            radius: 18,
-            backgroundColor: Colors.grey,
-            child: Icon(Icons.person, color: Colors.white),
+  bool sedangSinkronisasi = true;
+  String? pesanError;
+
+  @override
+  void initState() {
+    super.initState();
+    _generateTagihan();
+  }
+
+  // Meminta backend membuat tagihan berdasarkan kamar penghuni.
+  Future<void> _generateTagihan() async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+
+      if (user == null) {
+        throw Exception('Pengguna belum login.');
+      }
+
+      final idToken = await user.getIdToken();
+
+      if (idToken == null) {
+        throw Exception('Token autentikasi tidak tersedia.');
+      }
+
+      // Cari semua kamar yang ditempati pengguna ini.
+      final kamarSnapshot = await FirebaseFirestore.instance
+          .collectionGroup('kamar')
+          .where('penghuniId', isEqualTo: user.uid)
+          .get();
+
+      for (final doc in kamarSnapshot.docs) {
+        final item = doc.data();
+
+        if (item['status'] != 'terisi') continue;
+
+        final kosId = doc.reference.parent.parent?.id ?? '';
+        final kamarId = doc.id;
+
+        if (kosId.isEmpty) continue;
+
+        final response = await http.post(
+          Uri.parse('$backendUrl/tagihan/generate'),
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({
+            'idToken': idToken,
+            'kosId': kosId,
+            'kamarId': kamarId,
+          }),
+        );
+
+        if (response.statusCode < 200 ||
+            response.statusCode >= 300) {
+          throw Exception(
+            'Gagal membuat tagihan (${response.statusCode}): '
+            '${response.body}',
           );
         }
-        var data = snapshot.data!.data() as Map<String, dynamic>?;
-        String? photo = data?['photo'];
-        return GestureDetector(
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => EditProfilPenghuniPage(),
-              ),
-            );
-          },
-        );
-      },
-    );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          pesanError = e.toString();
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          sedangSinkronisasi = false;
+        });
+      }
+    }
+  }
+
+  DateTime? _ambilTanggal(dynamic value) {
+    if (value is Timestamp) {
+      return value.toDate();
+    }
+
+    if (value is DateTime) {
+      return value;
+    }
+
+    return null;
+  }
+
+  String _formatTanggal(DateTime? tanggal) {
+    if (tanggal == null) return '-';
+
+    const bulan = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+      'Jul', 'Ags', 'Sep', 'Okt', 'Nov', 'Des',
+    ];
+
+    return '${tanggal.day} ${bulan[tanggal.month - 1]} ${tanggal.year}';
   }
 
   @override
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
+
     if (user == null) {
-      return Scaffold(
-        body: Center(child: Text("User belum login")),
+      return const Scaffold(
+        body: Center(child: Text('User belum login')),
       );
     }
-    final uid = user.uid;
+
     final double statusBar = MediaQuery.of(context).padding.top;
 
     return Scaffold(
       backgroundColor: Colors.white,
       body: Column(
         children: [
-          // HEADER MERAH (rata, judul di tengah)
           Container(
             width: double.infinity,
             color: warnaMerah,
@@ -74,7 +144,7 @@ class TagihanPenghuniPage extends StatelessWidget {
               bottom: 14,
             ),
             child: const Text(
-              "Tagihan Bulanan",
+              'Tagihan',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: Colors.white,
@@ -83,70 +153,155 @@ class TagihanPenghuniPage extends StatelessWidget {
               ),
             ),
           ),
+
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
               stream: FirebaseFirestore.instance
-                  .collectionGroup('kamar')
+                  .collection('tagihan')
+                  .where('userId', isEqualTo: user.uid)
                   .snapshots(),
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
                   return Center(
-                    child: Text(
-                      "Error: ${snapshot.error}",
+                    child: Text('Error: ${snapshot.error}'),
+                  );
+                }
+
+                if (!snapshot.hasData) {
+                  return const Center(
+                    child: CircularProgressIndicator(
+                      color: warnaMerah,
                     ),
                   );
                 }
-                if (!snapshot.hasData) {
-                  return Center(
-                    child: CircularProgressIndicator(color: warnaMerah),
-                  );
-                }
-                var data = snapshot.data!.docs.where((doc) {
-                  var item = doc.data() as Map<String, dynamic>;
-                  return item['penghuniId'] == uid &&
-                      item['status_pembayaran'] != "Lunas";
-                }).toList();
+
+                final data = snapshot.data!.docs.toList();
+
+                // Urutkan tagihan berdasarkan tanggal jatuh tempo.
+                data.sort((a, b) {
+                  final itemA = a.data() as Map<String, dynamic>;
+                  final itemB = b.data() as Map<String, dynamic>;
+
+                  final tanggalA =
+                      _ambilTanggal(itemA['jatuh_tempo']) ??
+                      DateTime(9999);
+
+                  final tanggalB =
+                      _ambilTanggal(itemB['jatuh_tempo']) ??
+                      DateTime(9999);
+
+                  return tanggalA.compareTo(tanggalB);
+                });
+
                 if (data.isEmpty) {
+                  if (sedangSinkronisasi) {
+                    return const Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          CircularProgressIndicator(
+                            color: warnaMerah,
+                          ),
+                          SizedBox(height: 12),
+                          Text('Mengambil data tagihan...'),
+                        ],
+                      ),
+                    );
+                  }
+
                   return Center(
-                    child: Text("Belum ada tagihan"),
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(
+                            Icons.receipt_long,
+                            size: 55,
+                            color: Colors.grey,
+                          ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Belum ada tagihan',
+                            style: TextStyle(fontSize: 16),
+                          ),
+                          if (pesanError != null) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              pesanError!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.red,
+                                fontSize: 12,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            ElevatedButton(
+                              onPressed: () {
+                                setState(() {
+                                  sedangSinkronisasi = true;
+                                  pesanError = null;
+                                });
+                                _generateTagihan();
+                              },
+                              child: const Text('Coba Lagi'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   );
                 }
+
                 return ListView.builder(
                   padding: const EdgeInsets.fromLTRB(0, 8, 0, 100),
                   itemCount: data.length,
                   itemBuilder: (context, index) {
-                    var doc = data[index];
-                    var item = doc.data() as Map<String, dynamic>;
-                    String nama = item['penghuni_nama'] ?? "-";
-                    DateTime tglMasuk;
-                    var raw = item['tanggal_masuk'];
-                    if (raw is Timestamp) {
-                      tglMasuk = raw.toDate();
-                    } else {
-                      tglMasuk = DateTime.now();
-                    }
-                    bool jatuhTempo = DateTime.now().day >= tglMasuk.day;
-                    String status =
-                        jatuhTempo ? "Jatuh Tempo" : "Tagihan Mendatang";
-                    DateTime tagihanDate = DateTime(
-                      tglMasuk.month == 12 ? tglMasuk.year + 1 : tglMasuk.year,
-                      tglMasuk.month == 12 ? 1 : tglMasuk.month + 1,
-                      tglMasuk.day,
-                    );
-                    // Bulan tagihan, contoh: Jan, Feb, Mar
-                    String bulan = _namaBulan[tagihanDate.month - 1];
-                    String kamarId = doc.id;
-                    String kosId = doc.reference.parent.parent?.id ?? "";
+                    final doc = data[index];
+                    final item =
+                        doc.data() as Map<String, dynamic>;
 
-                    // Jatuh tempo: kartu merah penuh. Mendatang: abu + border merah.
-                    final Color warnaKartu =
-                        jatuhTempo ? warnaMerah : warnaAbu;
-                    final Color warnaTeks =
-                        jatuhTempo ? Colors.white : warnaMerah;
-                    final Color warnaBadge =
-                        jatuhTempo ? warnaAbu : warnaMerah;
-                    final Color warnaTeksBadge =
-                        jatuhTempo ? warnaMerah : Colors.white;
+                    final sisaTagihan =
+                        (item['sisa_tagihan'] as num?)?.toDouble() ?? 0;
+
+                    final tanggalTempo =
+                        _ambilTanggal(item['jatuh_tempo']);
+
+                    final sudahLunas =
+                        sisaTagihan <= 0 ||
+                        item['status'] == 'lunas';
+
+                    final sudahJatuhTempo =
+                        !sudahLunas &&
+                        tanggalTempo != null &&
+                        !tanggalTempo.isAfter(DateTime.now());
+
+                    final status = sudahLunas
+                        ? 'Lunas'
+                        : sudahJatuhTempo
+                            ? 'Jatuh Tempo'
+                            : 'Tagihan Mendatang';
+
+                    final warnaKartu =
+                        sudahJatuhTempo ? warnaMerah : warnaAbu;
+
+                    final warnaTeks =
+                        sudahJatuhTempo ? Colors.white : warnaMerah;
+
+                    final warnaBadge =
+                        sudahJatuhTempo ? warnaAbu : warnaMerah;
+
+                    final warnaTeksBadge =
+                        sudahJatuhTempo ? warnaMerah : Colors.white;
+
+                    final namaKamar =
+                        item['nama_kamar'] ?? 'Kamar';
+
+                    final namaKos =
+                        item['nama_kos'] ?? '-';
+
+                    final kosId = item['kosId']?.toString() ?? '';
+                    final kamarId = item['kamarId']?.toString() ?? '';
 
                     return GestureDetector(
                       onTap: () {
@@ -162,11 +317,11 @@ class TagihanPenghuniPage extends StatelessWidget {
                         );
                       },
                       child: Container(
-                        margin: EdgeInsets.symmetric(
+                        margin: const EdgeInsets.symmetric(
                           horizontal: 12,
                           vertical: 6,
                         ),
-                        padding: EdgeInsets.symmetric(
+                        padding: const EdgeInsets.symmetric(
                           horizontal: 14,
                           vertical: 12,
                         ),
@@ -176,14 +331,16 @@ class TagihanPenghuniPage extends StatelessWidget {
                           border: Border.all(color: warnaMerah),
                         ),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          mainAxisAlignment:
+                              MainAxisAlignment.spaceBetween,
                           children: [
                             Expanded(
                               child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                                crossAxisAlignment:
+                                    CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    nama,
+                                    namaKamar,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -192,36 +349,44 @@ class TagihanPenghuniPage extends StatelessWidget {
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                  SizedBox(height: 4),
+                                  const SizedBox(height: 4),
                                   Text(
-                                    status,
+                                    '$namaKos • $status',
                                     style: TextStyle(
                                       color: warnaTeks,
-                                      fontSize: 13,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Jatuh tempo: ${_formatTanggal(tanggalTempo)}',
+                                    style: TextStyle(
+                                      color: warnaTeks,
+                                      fontSize: 12,
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                            SizedBox(width: 8),
+                            const SizedBox(width: 8),
                             Container(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 5,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
                               ),
                               decoration: BoxDecoration(
                                 color: warnaBadge,
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
-                                bulan,
+                                sudahLunas ? 'Lunas' : 'Tagihan',
                                 style: TextStyle(
                                   color: warnaTeksBadge,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w500,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                            )
+                            ),
                           ],
                         ),
                       ),

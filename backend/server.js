@@ -3,6 +3,7 @@ require("dotenv").config();
 
 const express = require("express");
 const cors = require("cors");
+const crypto = require("crypto");
 
 const {
   initializeApp,
@@ -66,6 +67,12 @@ console.log("Firebase Admin SDK berhasil diinisialisasi");
 // ========================================
 
 const snap = new midtransClient.Snap({
+  isProduction: process.env.MIDTRANS_IS_PRODUCTION === "true",
+  serverKey: process.env.MIDTRANS_SERVER_KEY,
+  clientKey: process.env.MIDTRANS_CLIENT_KEY,
+});
+
+const coreApi = new midtransClient.CoreApi({
   isProduction: process.env.MIDTRANS_IS_PRODUCTION === "true",
   serverKey: process.env.MIDTRANS_SERVER_KEY,
   clientKey: process.env.MIDTRANS_CLIENT_KEY,
@@ -376,6 +383,215 @@ app.post("/tagihan/generate", async (req, res) => {
     });
   }
 });
+
+
+// ========================================
+// MEMBUAT PEMBAYARAN MIDTRANS
+// ========================================
+
+app.post("/pembayaran/create", async (req, res) => {
+  try {
+    const { idToken, tagihanId, jumlah } = req.body;
+
+    if (!idToken || !tagihanId || jumlah == null) {
+      return res.status(400).json({
+        status: "error",
+        message: "idToken, tagihanId, dan jumlah wajib diisi.",
+      });
+    }
+
+    const decoded = await auth.verifyIdToken(idToken);
+    const uid = decoded.uid;
+
+    const nominal = Number(jumlah);
+
+    if (!Number.isSafeInteger(nominal) || nominal <= 0) {
+      return res.status(400).json({
+        status: "error",
+        message: "Jumlah pembayaran tidak valid.",
+      });
+    }
+
+    const tagihanRef = db.collection("tagihan").doc(tagihanId);
+    const tagihanSnap = await tagihanRef.get();
+
+    if (!tagihanSnap.exists) {
+      return res.status(404).json({
+        status: "error",
+        message: "Tagihan tidak ditemukan.",
+      });
+    }
+
+    const tagihan = tagihanSnap.data();
+
+    if (tagihan.userId !== uid) {
+      return res.status(403).json({
+        status: "error",
+        message: "Tagihan bukan milik akun ini.",
+      });
+    }
+
+    const sisaTagihan = Number(tagihan.sisa_tagihan);
+
+    if (sisaTagihan <= 0) {
+      return res.status(400).json({
+        status: "error",
+        message: "Tagihan sudah lunas.",
+      });
+    }
+
+    if (nominal > sisaTagihan) {
+      return res.status(400).json({
+        status: "error",
+        message: "Pembayaran melebihi sisa tagihan.",
+      });
+    }
+
+    const orderId =
+      `KOSTPAY-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
+
+    const parameter = {
+      transaction_details: {
+        order_id: orderId,
+        gross_amount: nominal,
+      },
+    };
+
+    const hasil = await snap.createTransaction(parameter);
+
+    // Simpan transaksi di Firestore.
+    await db.collection("transaksi").doc(orderId).set({
+      orderId: orderId,
+      tagihanId: tagihanId,
+      userId: uid,
+      kosId: tagihan.kosId,
+      kamarId: tagihan.kamarId,
+      jumlah: nominal,
+      status: "pending",
+      applied: false,
+      redirect_url: hasil.redirect_url,
+      created_at: FieldValue.serverTimestamp(),
+    });
+
+    return res.json({
+      status: "success",
+      orderId: orderId,
+      redirectUrl: hasil.redirect_url,
+    });
+
+  } catch (error) {
+    console.error("Create pembayaran error:", error);
+
+    return res.status(500).json({
+      status: "error",
+      message: error.message,
+    });
+  }
+});
+
+// ========================================
+// WEBHOOK NOTIFIKASI MIDTRANS
+// ========================================
+
+app.post("/midtrans/notification", async (req, res) => {
+  try {
+    const orderId = req.body.order_id;
+
+    if (!orderId) {
+      return res.status(400).json({
+        status: "error",
+        message: "Order ID tidak ditemukan.",
+      });
+    }
+
+    // Verifikasi status langsung ke server Midtrans.
+    const statusResponse = await coreApi.transaction.status(orderId);
+
+    const status = statusResponse.transaction_status;
+    const fraudStatus = statusResponse.fraud_status;
+
+    const berhasil =
+      status === "settlement" ||
+      (status === "capture" && fraudStatus === "accept");
+
+    const transaksiRef = db.collection("transaksi").doc(orderId);
+
+    await db.runTransaction(async (transaction) => {
+      const transaksiSnap = await transaction.get(transaksiRef);
+
+      if (!transaksiSnap.exists) {
+        throw new Error("Data transaksi tidak ditemukan.");
+      }
+
+      const transaksiData = transaksiSnap.data();
+
+      // Jangan memproses pembayaran yang sama dua kali.
+      if (transaksiData.applied === true) {
+        return;
+      }
+
+      const tagihanRef = db
+        .collection("tagihan")
+        .doc(transaksiData.tagihanId);
+
+      const tagihanSnap = await transaction.get(tagihanRef);
+
+      if (!tagihanSnap.exists) {
+        throw new Error("Data tagihan tidak ditemukan.");
+      }
+
+      const tagihan = tagihanSnap.data();
+
+      if (berhasil) {
+        const jumlah = Number(transaksiData.jumlah);
+        const sisaLama = Number(tagihan.sisa_tagihan);
+
+        if (jumlah > sisaLama) {
+          throw new Error("Pembayaran melebihi sisa tagihan.");
+        }
+
+        const jumlahDibayar =
+          Number(tagihan.jumlah_dibayar || 0) + jumlah;
+
+        const sisaBaru = sisaLama - jumlah;
+
+        transaction.update(tagihanRef, {
+          jumlah_dibayar: jumlahDibayar,
+          sisa_tagihan: sisaBaru,
+          status: sisaBaru <= 0 ? "lunas" : "sebagian",
+          updated_at: FieldValue.serverTimestamp(),
+        });
+
+        transaction.update(transaksiRef, {
+          status: status,
+          applied: true,
+          paid_at: FieldValue.serverTimestamp(),
+        });
+
+      } else {
+        transaction.update(transaksiRef, {
+          status: status,
+          fraud_status: fraudStatus || null,
+          updated_at: FieldValue.serverTimestamp(),
+        });
+      }
+    });
+
+    return res.status(200).json({
+      status: "success",
+      message: "Notifikasi berhasil diproses.",
+    });
+
+  } catch (error) {
+    console.error("Midtrans notification error:", error);
+
+    return res.status(500).json({
+      status: "error",
+      message: error.message,
+    });
+  }
+});
+
 
 // ========================================
 // TES BACKEND
