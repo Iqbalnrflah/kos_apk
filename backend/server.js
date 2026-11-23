@@ -12,10 +12,8 @@ const {
 
 const {
   getAuth,
-  getFirestore,
-  FieldValue,
-  Timestamp,
-} = require("firebase-admin");
+} = require("firebase-admin/auth");
+
 const {
   getFirestore,
   FieldValue,
@@ -36,6 +34,7 @@ app.use(express.json());
 // ========================================
 // KONEKSI FIREBASE ADMIN SDK
 // ========================================
+
 
 let serviceAccount;
 
