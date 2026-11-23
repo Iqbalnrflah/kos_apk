@@ -4,8 +4,18 @@ require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
 
-const { initializeApp, cert } = require("firebase-admin/app");
-const { getAuth } = require("firebase-admin/auth");
+const {
+  initializeApp,
+  cert,
+  getApps,
+} = require("firebase-admin/app");
+
+const {
+  getAuth,
+  getFirestore,
+  FieldValue,
+  Timestamp,
+} = require("firebase-admin");
 const {
   getFirestore,
   FieldValue,
@@ -40,16 +50,15 @@ if (process.env.FIREBASE_SERVICE_ACCOUNT_BASE64) {
   serviceAccount = require("./ServiceAkunKey.json");
 }
 
-initializeApp({
-  credential: cert(serviceAccount),
-});
+const firebaseApp =
+  getApps().length > 0
+    ? getApps()[0]
+    : initializeApp({
+        credential: cert(serviceAccount),
+      });
 
-initializeApp({
-  credential: cert(serviceAccount),
-});
-
-const db = getFirestore();
-const auth = getAuth();
+const db = getFirestore(firebaseApp);
+const auth = getAuth(firebaseApp);
 
 console.log("Firebase Admin SDK berhasil diinisialisasi");
 
