@@ -1,9 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-
 import '../../widgets/bg_abang.dart';
 
 class KamarPage extends StatelessWidget {
@@ -22,6 +20,7 @@ class KamarPage extends StatelessWidget {
 
   static const Color warnaMerah = Color(0xFF9E182B);
   static const Color warnaTerisi = Color(0xFFF8E7EA);
+  static const Color warnaKosong = Color(0xFFE8FFE8);
 
   @override
   Widget build(BuildContext context) {
@@ -118,8 +117,14 @@ class KamarPage extends StatelessWidget {
                   itemCount: docs.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
-                    final data = docs[index].data() as Map<String, dynamic>;
-                    return _buildKartuKamar(context, data, fotoBytes);
+                    final doc = docs[index];
+                    final data = doc.data() as Map<String, dynamic>;
+                    return _buildKartuKamar(
+                      context,
+                      doc.reference,
+                      data,
+                      fotoBytes,
+                    );
                   },
                 );
               },
@@ -135,6 +140,7 @@ class KamarPage extends StatelessWidget {
   // ==========================================================
   Widget _buildKartuKamar(
     BuildContext context,
+    DocumentReference kamarRef,
     Map<String, dynamic> data,
     Uint8List? fotoBytes,
   ) {
@@ -145,7 +151,7 @@ class KamarPage extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: terisi ? warnaTerisi : Colors.white,
+        color: terisi ? warnaTerisi : warnaKosong,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: Colors.grey.shade400),
         boxShadow: const [
@@ -183,7 +189,7 @@ class KamarPage extends StatelessWidget {
           ),
           const SizedBox(width: 12),
 
-          // NAMA KOST, KAMAR, TOMBOL
+          // NAMA KOST, KAMAR, TOMBOL STATUS
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -213,23 +219,31 @@ class KamarPage extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 8),
+
+                // Ketuk untuk mengganti status kamar.
                 SizedBox(
                   width: double.infinity,
                   height: 30,
                   child: OutlinedButton(
-                    onPressed: () => _lihatPenghuni(context, namaKamar, terisi),
+                    onPressed: () =>
+                        _gantiStatus(context, kamarRef, namaKamar, terisi),
                     style: OutlinedButton.styleFrom(
                       padding: EdgeInsets.zero,
-                      foregroundColor: Colors.black87,
-                      backgroundColor: Colors.white,
-                      side: BorderSide(color: Colors.grey.shade500),
+                      foregroundColor: terisi ? Colors.white : Colors.black87,
+                      backgroundColor: terisi ? warnaMerah : Colors.white,
+                      side: BorderSide(
+                        color: terisi ? warnaMerah : Colors.grey.shade500,
+                      ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8),
                       ),
                     ),
-                    child: const Text(
-                      'Lihat Data Penghuni',
-                      style: TextStyle(fontSize: 12),
+                    child: Text(
+                      terisi ? 'Kamar Terisi' : 'Kamar Kosong',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
@@ -242,30 +256,67 @@ class KamarPage extends StatelessWidget {
   }
 
   // ==========================================================
-  // LIHAT DATA PENGHUNI
+  // GANTI STATUS KAMAR (terisi <-> kosong)
   // ==========================================================
-  void _lihatPenghuni(BuildContext context, String namaKamar, bool terisi) {
-    // TODO: ganti dengan halaman data penghuni kamar ini.
-    showDialog<void>(
+  Future<void> _gantiStatus(
+    BuildContext context,
+    DocumentReference kamarRef,
+    String namaKamar,
+    bool terisi,
+  ) async {
+    final String statusBaru = terisi ? 'kosong' : 'terisi';
+    final messenger = ScaffoldMessenger.of(context);
+
+    final bool? yakin = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
         ),
-        title: Text(namaKamar),
+        title: Text(terisi ? 'Kosongkan Kamar?' : 'Tandai Kamar Terisi?'),
         content: Text(
           terisi
-              ? 'Data penghuni belum tersedia.'
-              : 'Kamar ini masih kosong.',
+              ? '$namaKamar akan diubah menjadi Kosong. '
+                  'Lakukan ini jika sudah tidak ada penghuni yang menyewa.'
+              : '$namaKamar akan diubah menjadi Terisi.',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Tutup', style: TextStyle(color: warnaMerah)),
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Batal'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(
+              'Ya, Ubah',
+              style: TextStyle(color: warnaMerah),
+            ),
           ),
         ],
       ),
     );
+
+    if (yakin != true) return;
+
+    try {
+      await kamarRef.update({
+        'status': statusBaru,
+        'updated_at': Timestamp.now(),
+      });
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            terisi
+                ? '$namaKamar sekarang Kosong'
+                : '$namaKamar sekarang Terisi',
+          ),
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Gagal mengubah status: $e')),
+      );
+    }
   }
 
   // ==========================================================

@@ -1,8 +1,6 @@
-
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import '../widgets/header.dart';
 
 class RiwayatPage extends StatelessWidget {
   const RiwayatPage({super.key});
@@ -40,6 +38,7 @@ class RiwayatPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
+    final double statusBar = MediaQuery.of(context).padding.top;
 
     if (user == null) {
       return const Scaffold(
@@ -54,8 +53,24 @@ class RiwayatPage extends StatelessWidget {
 
       body: Column(
         children: [
-          // HEADER
-          const CustomHeader(title: 'Riwayat'),
+          // HEADER MERAH (rata, tanpa radius, judul di tengah)
+          Container(
+            width: double.infinity,
+            color: warnaMerah,
+            padding: EdgeInsets.only(
+              top: statusBar + 12,
+              bottom: 16,
+            ),
+            child: const Text(
+              'Riwayat',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
 
           // DATA RIWAYAT
           Expanded(

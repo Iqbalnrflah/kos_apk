@@ -1,13 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-
 import '../widgets/bg_abang.dart';
 import 'tambah_kamar_page.dart';
 
@@ -20,9 +18,7 @@ class DaftarKostPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final double statusBar = MediaQuery.of(context).padding.top;
     final double bawah = MediaQuery.of(context).padding.bottom;
-
-    // Posisi daftar kost dan panjang merah (merah turun ke belakang daftar).
-    final double topForm = statusBar + 135;
+    final double topForm = statusBar + 75;
     final double tinggiHeader = topForm + 75;
 
     final String? uid = FirebaseAuth.instance.currentUser?.uid;
@@ -62,16 +58,6 @@ class DaftarKostPage extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Daftar Kost\nAnda Di Sini !',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        height: 1.15,
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -91,7 +77,6 @@ class DaftarKostPage extends StatelessWidget {
                             child: Text('Silakan login terlebih dahulu'),
                           )
                         : StreamBuilder<QuerySnapshot>(
-                            // Hanya kost milik akun yang sedang login.
                             stream: FirebaseFirestore.instance
                                 .collection('kost')
                                 .where('owner_id', isEqualTo: uid)
@@ -113,8 +98,6 @@ class DaftarKostPage extends StatelessWidget {
                               }
 
                               final docs = [...(snapshot.data?.docs ?? [])];
-
-                              // Terbaru di atas
                               docs.sort((a, b) {
                                 final da = a.data() as Map<String, dynamic>;
                                 final db = b.data() as Map<String, dynamic>;
@@ -201,9 +184,7 @@ class DaftarKostPage extends StatelessWidget {
     );
   }
 
-  // ==========================================================
   // TAMPILAN KOSONG (kartu putih)
-  // ==========================================================
   Widget _buildKosong() {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 36),
@@ -239,16 +220,13 @@ class DaftarKostPage extends StatelessWidget {
     );
   }
 
-  // ==========================================================
   // KARTU KOST
-  // ==========================================================
   Widget _buildKartuKost(BuildContext context, Map<String, dynamic> data) {
     final String namaKos = data['nama_kos']?.toString() ?? '-';
     final String tipe = data['tipe_kamar']?.toString() ?? '-';
     final String alamat = data['alamat']?.toString() ?? '-';
     final int jumlahKamar = _toInt(data['jumlah_kamar']);
     final int harga = _toInt(data['harga']);
-
     final double? lat = _toDouble(data['latitude']);
     final double? lng = _toDouble(data['longitude']);
 
@@ -376,9 +354,7 @@ class DaftarKostPage extends StatelessWidget {
     return hasil;
   }
 
-  // ==========================================================
   // PETA LOKASI (bottom sheet)
-  // ==========================================================
   void _tampilkanPeta(BuildContext context, String nama, LatLng titik) {
     showModalBottomSheet<void>(
       context: context,
@@ -454,9 +430,7 @@ class DaftarKostPage extends StatelessWidget {
     );
   }
 
-  // ==========================================================
   // UTILITAS
-  // ==========================================================
   static int _toInt(dynamic value) {
     if (value == null) return 0;
     if (value is int) return value;
@@ -471,8 +445,6 @@ class DaftarKostPage extends StatelessWidget {
     if (value is String) return double.tryParse(value);
     return null;
   }
-
-  // Contoh: Rp. 500.000
   static String _formatRupiah(int value) {
     final text = value.toString();
     final buffer = StringBuffer();
@@ -488,9 +460,7 @@ class DaftarKostPage extends StatelessWidget {
 }
 
 
-// ============================================================
 // CAROUSEL FOTO (geser kiri/kanan + titik + panah)
-// ============================================================
 class _FotoCarousel extends StatefulWidget {
   final List<String> fotos;
 
@@ -501,9 +471,7 @@ class _FotoCarousel extends StatefulWidget {
 }
 
 class _FotoCarouselState extends State<_FotoCarousel> {
-  // Jeda antar foto saat slide otomatis.
   static const Duration _jedaOtomatis = Duration(seconds: 3);
-
   final PageController _controller = PageController();
   List<Uint8List?> _bytes = [];
   int _index = 0;

@@ -6,12 +6,22 @@ import 'pemilik/register_page.dart';
 import 'penghuni/daftar_penghuni.dart';
 import 'penghuni/home_content.dart';
 import 'package:kospay_dart/widgets/splash.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'services/notifikasi_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+
+  FirebaseMessaging.onBackgroundMessage(
+    firebaseMessagingBackgroundHandler,
+  );
+
+  await NotificationService.initialize();
+
   runApp(MyApp());
 }
 

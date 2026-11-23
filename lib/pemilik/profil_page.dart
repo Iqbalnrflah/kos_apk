@@ -22,7 +22,19 @@ class _ProfilPageState extends State<ProfilPage> {
   final ImagePicker picker = ImagePicker();
   final namaController = TextEditingController();
   final telpController = TextEditingController();
+
+  // Ubah kata sandi
+  final sandiLamaC = TextEditingController();
+  final sandiBaruC = TextEditingController();
+  final sandiKonfirmC = TextEditingController();
+  bool lihatLama = false;
+  bool lihatBaru = false;
+  bool lihatKonfirm = false;
+  bool isLoadingSandi = false;
+
   final User? user = FirebaseAuth.instance.currentUser;
+  late final TextEditingController emailController =
+      TextEditingController(text: user?.email ?? '');
 
   // Data yang tersimpan
   String namaTampil = '';
@@ -32,12 +44,19 @@ class _ProfilPageState extends State<ProfilPage> {
   // Foto yang baru dipilih (belum disimpan)
   String? fotoBaru;
 
-  bool editing = false;
   bool isLoading = false;
+
+  // Tombol "Simpan Perubahan" muncul hanya kalau ada yang diubah.
+  bool get adaPerubahan =>
+      fotoBaru != null ||
+      namaController.text.trim() != namaTampil ||
+      telpController.text.trim() != telpTampil;
 
   @override
   void initState() {
     super.initState();
+    namaController.addListener(() => setState(() {}));
+    telpController.addListener(() => setState(() {}));
     loadProfile();
   }
 
@@ -45,6 +64,10 @@ class _ProfilPageState extends State<ProfilPage> {
   void dispose() {
     namaController.dispose();
     telpController.dispose();
+    sandiLamaC.dispose();
+    sandiBaruC.dispose();
+    sandiKonfirmC.dispose();
+    emailController.dispose();
     super.dispose();
   }
 
@@ -110,10 +133,7 @@ class _ProfilPageState extends State<ProfilPage> {
       }
 
       if (!mounted) return;
-      setState(() {
-        fotoBaru = b64;
-        editing = true;
-      });
+      setState(() => fotoBaru = b64);
     } catch (e) {
       _snack('Gagal memilih foto: $e');
     }
@@ -152,7 +172,6 @@ class _ProfilPageState extends State<ProfilPage> {
         telpTampil = telp;
         fotoBase64 = foto.isEmpty ? null : foto;
         fotoBaru = null;
-        editing = false;
       });
 
       _snack('Profil berhasil disimpan');
@@ -168,25 +187,74 @@ class _ProfilPageState extends State<ProfilPage> {
       namaController.text = namaTampil;
       telpController.text = telpTampil;
       fotoBaru = null;
-      editing = false;
     });
   }
 
   // =========================
-  // UBAH KATA SANDI (lewat email)
+  // UBAH KATA SANDI (sandi lama + baru + konfirmasi)
   // =========================
   Future<void> ubahKataSandi() async {
-    final email = user?.email;
-    if (email == null || email.isEmpty) {
+    final u = FirebaseAuth.instance.currentUser;
+    final email = u?.email;
+    if (u == null || email == null || email.isEmpty) {
       _snack('Email tidak ditemukan');
       return;
     }
 
+    final lama = sandiLamaC.text;
+    final baru = sandiBaruC.text;
+    final konfirm = sandiKonfirmC.text;
+
+    if (lama.isEmpty || baru.isEmpty || konfirm.isEmpty) {
+      _snack('Lengkapi semua kolom kata sandi');
+      return;
+    }
+    if (baru.length < 6) {
+      _snack('Kata sandi baru minimal 6 karakter');
+      return;
+    }
+    if (baru != konfirm) {
+      _snack('Konfirmasi kata sandi tidak sama');
+      return;
+    }
+    if (baru == lama) {
+      _snack('Kata sandi baru harus berbeda dari yang lama');
+      return;
+    }
+
+    setState(() => isLoadingSandi = true);
+
     try {
-      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
-      _snack('Tautan ubah kata sandi dikirim ke $email');
+      // Verifikasi kata sandi lama lebih dulu.
+      await u.reauthenticateWithCredential(
+        EmailAuthProvider.credential(email: email, password: lama),
+      );
+      await u.updatePassword(baru);
+
+      sandiLamaC.clear();
+      sandiBaruC.clear();
+      sandiKonfirmC.clear();
+      _snack('Kata sandi berhasil diubah');
+    } on FirebaseAuthException catch (e) {
+      switch (e.code) {
+        case 'wrong-password':
+        case 'invalid-credential':
+        case 'invalid-login-credentials':
+          _snack('Kata sandi lama salah');
+          break;
+        case 'weak-password':
+          _snack('Kata sandi baru terlalu lemah');
+          break;
+        case 'too-many-requests':
+          _snack('Terlalu banyak percobaan, coba lagi nanti');
+          break;
+        default:
+          _snack('Gagal mengubah kata sandi: ${e.message ?? e.code}');
+      }
     } catch (e) {
-      _snack('Gagal mengirim tautan: $e');
+      _snack('Gagal mengubah kata sandi: $e');
+    } finally {
+      if (mounted) setState(() => isLoadingSandi = false);
     }
   }
 
@@ -302,7 +370,7 @@ class _ProfilPageState extends State<ProfilPage> {
                         children: [
                           _buildStatistik(kostDocs.length, totalPenghuni),
                           const SizedBox(height: 14),
-                          _buildDataDiri(),
+                          _buildInformasiPribadi(),
                           const SizedBox(height: 14),
                           _buildKostSaya(kostDocs),
                           const SizedBox(height: 16),
@@ -312,12 +380,19 @@ class _ProfilPageState extends State<ProfilPage> {
                             child: OutlinedButton.icon(
                               onPressed: logout,
                               icon: const Icon(Icons.logout, size: 20),
-                              label: const Text('Keluar'),
+                              label: const Text(
+                                'Keluar',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
                               style: OutlinedButton.styleFrom(
+                                backgroundColor: const Color(0xFFF3D9DE),
                                 foregroundColor: warnaMerah,
                                 side: const BorderSide(color: warnaMerah),
                                 shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
+                                  borderRadius: BorderRadius.circular(8),
                                 ),
                               ),
                             ),
@@ -434,184 +509,227 @@ class _ProfilPageState extends State<ProfilPage> {
   }
 
   // ==========================================================
-  // DATA DIRI
+  // INFORMASI PRIBADI + UBAH KATA SANDI
   // ==========================================================
-  Widget _buildDataDiri() {
+  Widget _buildInformasiPribadi() {
     return Container(
       width: double.infinity,
+      padding: const EdgeInsets.all(14),
       decoration: _dekorasiKartu(),
-      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Judul merah
-          Container(
-            width: double.infinity,
-            color: warnaMerah,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: const Text(
-              'Data Diri',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+          // ---------- INFORMASI PRIBADI ----------
+          _judulBagian(Icons.person_outline, 'Informasi Pribadi'),
+          const SizedBox(height: 10),
+
+          _labelField('Nama Lengkap'),
+          _field(
+            controller: namaController,
+            hint: 'Nama lengkap',
+            icon: Icons.person_outline,
           ),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: editing ? _buildFormEdit() : _buildInfoDiri(),
+          const SizedBox(height: 8),
+
+          _labelField('Nomor Telepon'),
+          _field(
+            controller: telpController,
+            hint: 'Nomor telepon',
+            icon: Icons.phone_outlined,
+            keyboard: TextInputType.phone,
+          ),
+          const SizedBox(height: 8),
+
+          _labelField('Email'),
+          _field(
+            controller: emailController,
+            hint: 'Email',
+            icon: Icons.mail_outline,
+            readOnly: true,
+          ),
+
+          // Muncul hanya saat ada perubahan pada nama / telepon / foto.
+          if (adaPerubahan) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: isLoading ? null : batalEdit,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.black87,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    child: const Text('Batal'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: isLoading ? null : saveProfile,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: warnaMerah,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    child: isLoading
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              color: Colors.white,
+                              strokeWidth: 2,
+                            ),
+                          )
+                        : const Text('Simpan Perubahan'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+
+          const SizedBox(height: 16),
+
+          // ---------- UBAH KATA SANDI ----------
+          _judulBagian(Icons.lock_outline, 'Ubah Kata Sandi'),
+          const SizedBox(height: 10),
+
+          _field(
+            controller: sandiLamaC,
+            hint: 'Kata Sandi Lama',
+            icon: Icons.lock_outline,
+            obscure: !lihatLama,
+            onToggle: () => setState(() => lihatLama = !lihatLama),
+            lihat: lihatLama,
+          ),
+          const SizedBox(height: 8),
+          _field(
+            controller: sandiBaruC,
+            hint: 'Kata Sandi Baru',
+            icon: Icons.lock_outline,
+            obscure: !lihatBaru,
+            onToggle: () => setState(() => lihatBaru = !lihatBaru),
+            lihat: lihatBaru,
+          ),
+          const SizedBox(height: 8),
+          _field(
+            controller: sandiKonfirmC,
+            hint: 'Konfirmasi Kata Sandi Baru',
+            icon: Icons.lock_outline,
+            obscure: !lihatKonfirm,
+            onToggle: () => setState(() => lihatKonfirm = !lihatKonfirm),
+            lihat: lihatKonfirm,
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 40,
+            child: ElevatedButton(
+              onPressed: isLoadingSandi ? null : ubahKataSandi,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: warnaMerah,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              child: isLoadingSandi
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : const Text('Simpan Kata Sandi'),
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildInfoDiri() {
-    return Column(
+  Widget _judulBagian(IconData icon, String teks) {
+    return Row(
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: _infoItem('Nama Lengkap', namaTampil)),
-            Expanded(child: _infoItem('No.HandPhone', telpTampil)),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: _infoItem('Email', user?.email ?? '')),
-            // Kata sandi tidak bisa dibaca dari Firebase, jadi disamarkan.
-            Expanded(child: _infoItem('Kata Sandi', '••••••••')),
-          ],
-        ),
-        Align(
-          alignment: Alignment.centerRight,
-          child: IconButton(
-            onPressed: () => setState(() => editing = true),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(),
-            icon: const Icon(Icons.edit_outlined, size: 20),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _infoItem(String label, String nilai) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
+        Icon(icon, size: 24),
+        const SizedBox(width: 8),
         Text(
-          label,
-          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          nilai.isEmpty ? '-' : nilai,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+          teks,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
         ),
       ],
     );
   }
 
-  Widget _buildFormEdit() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _inputEdit(namaController, 'Nama Lengkap'),
-        const SizedBox(height: 10),
-        _inputEdit(
-          telpController,
-          'No.HandPhone',
-          keyboard: TextInputType.phone,
-        ),
-        const SizedBox(height: 10),
-        TextField(
-          readOnly: true,
-          enabled: false,
-          decoration: InputDecoration(
-            labelText: 'Email',
-            hintText: user?.email ?? '-',
-            isDense: true,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        TextButton.icon(
-          onPressed: ubahKataSandi,
-          icon: const Icon(Icons.lock_reset, size: 18, color: warnaMerah),
-          label: const Text(
-            'Ubah kata sandi (kirim tautan ke email)',
-            style: TextStyle(fontSize: 12, color: warnaMerah),
-          ),
-        ),
-        const SizedBox(height: 4),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: isLoading ? null : batalEdit,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.black87,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                child: const Text('Batal'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: ElevatedButton(
-                onPressed: isLoading ? null : saveProfile,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: warnaMerah,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                child: isLoading
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          color: Colors.white,
-                          strokeWidth: 2,
-                        ),
-                      )
-                    : const Text('Simpan'),
-              ),
-            ),
-          ],
-        ),
-      ],
+  Widget _labelField(String teks) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Text(
+        teks,
+        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+      ),
     );
   }
 
-  Widget _inputEdit(
-    TextEditingController controller,
-    String label, {
+  Widget _field({
+    required TextEditingController controller,
+    required String hint,
+    required IconData icon,
     TextInputType keyboard = TextInputType.text,
+    bool readOnly = false,
+    bool obscure = false,
+    bool lihat = false,
+    VoidCallback? onToggle,
   }) {
-    return TextField(
-      controller: controller,
-      keyboardType: keyboard,
-      decoration: InputDecoration(
-        labelText: label,
-        isDense: true,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+    return SizedBox(
+      height: 40,
+      child: TextField(
+        controller: controller,
+        keyboardType: keyboard,
+        readOnly: readOnly,
+        obscureText: obscure,
+        style: TextStyle(
+          fontSize: 13,
+          color: readOnly ? Colors.grey.shade700 : Colors.black87,
         ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: warnaMerah, width: 1.5),
+        decoration: InputDecoration(
+          hintText: hint,
+          hintStyle: TextStyle(fontSize: 13, color: Colors.grey.shade500),
+          isDense: true,
+          filled: readOnly,
+          fillColor: const Color(0xFFF6F6F6),
+          prefixIcon: Icon(icon, size: 20, color: Colors.grey.shade600),
+          suffixIcon: onToggle == null
+              ? null
+              : IconButton(
+                  onPressed: onToggle,
+                  icon: Icon(
+                    lihat
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 20,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+          contentPadding: const EdgeInsets.symmetric(vertical: 8),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide(color: Colors.grey.shade400),
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide(color: Colors.grey.shade400),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: warnaMerah, width: 1.5),
+          ),
         ),
       ),
     );

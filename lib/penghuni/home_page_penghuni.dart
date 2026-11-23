@@ -4,7 +4,7 @@ import 'tagihan_penghuni.dart';
 import 'daftar_penghuni.dart';
 import 'propil_penghuni.dart';
 import 'dart:ui'; 
-import 'chatbot.dart';
+import '../widgets/chatbot_widgets.dart';
 import '../widgets/transisi.dart';
 
 class HomePenghuni extends StatefulWidget {

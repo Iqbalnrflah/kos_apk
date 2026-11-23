@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../widgets/bg_abang.dart';
 import 'kos.dart';
 import 'notifikasi_page.dart';
+import 'KelolaDataPenghuniPage.dart';
+import 'Laporan_masalah.dart';
 import 'kamar/kamar.dart';
 
 class HomePage extends StatelessWidget {
@@ -181,22 +183,28 @@ class HomePage extends StatelessWidget {
                                     label: 'Kamar',
                                     onTap: () {
                                       if (kostDocs.isEmpty) {
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          const SnackBar(content: Text('Belum ada kost')),
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                              content: Text('Belum ada kost')),
                                         );
                                         return;
                                       }
-                                    
+
                                       if (kostDocs.length == 1) {
                                         final doc = kostDocs.first;
-                                        final data = doc.data() as Map<String, dynamic>;
+                                        final data =
+                                            doc.data() as Map<String, dynamic>;
                                         Navigator.push(
                                           context,
                                           MaterialPageRoute(
                                             builder: (_) => KamarPage(
                                               kostId: doc.id,
-                                              namaKos: data['nama_kos']?.toString() ?? 'Kost',
-                                              fotoBase64: data['foto_kos']?.toString(),
+                                              namaKos:
+                                                  data['nama_kos']?.toString() ??
+                                                      'Kost',
+                                              fotoBase64:
+                                                  data['foto_kos']?.toString(),
                                             ),
                                           ),
                                         );
@@ -204,7 +212,9 @@ class HomePage extends StatelessWidget {
                                       }
                                       Navigator.push(
                                         context,
-                                        MaterialPageRoute(builder: (_) => const DaftarKostPage()),
+                                        MaterialPageRoute(
+                                            builder: (_) =>
+                                                const DaftarKostPage()),
                                       );
                                     },
                                   ),
@@ -228,6 +238,7 @@ class HomePage extends StatelessWidget {
                                     backgroundColor: Colors.white,
                                   ),
                                 ),
+                                const SizedBox(width: 10),
                                 Expanded(
                                   child: _buildPerhatianCard(
                                     icon: Icons.error_outline,
@@ -301,10 +312,55 @@ class HomePage extends StatelessWidget {
                   },
                 ),
         ),
-        IconButton(
-          onPressed: () {},
-          icon: const Icon(Icons.support_agent, color: Colors.white),
+
+        // LAPORAN MASALAH (dengan badge laporan yang belum dibalas)
+        StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('laporan')
+              .where('owner_id', isEqualTo: uid ?? '')
+              .where('status', isEqualTo: 'Belum Dibalas')
+              .snapshots(),
+          builder: (context, snap) {
+            final int jumlah = snap.data?.docs.length ?? 0;
+            return Stack(
+              clipBehavior: Clip.none,
+              children: [
+                IconButton(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const LaporanMasalahPage(),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.support_agent, color: Colors.white),
+                ),
+                if (jumlah > 0)
+                  Positioned(
+                    right: 6,
+                    top: 6,
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Text(
+                        '$jumlah',
+                        style: const TextStyle(
+                          color: warnaMerah,
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
+
         IconButton(
           onPressed: () {
             Navigator.push(
@@ -524,63 +580,70 @@ class HomePage extends StatelessWidget {
   // KELOLA DATA PENGHUNI
   // ==========================================================
   Widget _buildKelolaPenghuni(int totalPenghuni) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: () {
-        // TODO: buka halaman data penghuni
-      },
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.grey.shade300),
-        ),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.people_outline, size: 22),
-                const SizedBox(width: 6),
-                const Expanded(
-                  child: Text(
-                    'Kelola Data Penghuni',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
+    return Builder(
+      builder: (context) => InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => const KelolaDataPenghuniPage(),
+            ),
+          );
+        },
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.grey.shade300),
+          ),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.people_outline, size: 22),
+                  const SizedBox(width: 6),
+                  const Expanded(
+                    child: Text(
+                      'Kelola Data Penghuni',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: warnaMerah,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    '$totalPenghuni Penghuni',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 9,
-                      fontWeight: FontWeight.bold,
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: warnaMerah,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      '$totalPenghuni Penghuni',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 26),
-            Text(
-              totalPenghuni == 0
-                  ? 'Belum ada Penghuni'
-                  : '$totalPenghuni penghuni terdaftar',
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
-            ),
-            const SizedBox(height: 16),
-          ],
+                ],
+              ),
+              const SizedBox(height: 26),
+              Text(
+                totalPenghuni == 0
+                    ? 'Belum ada Penghuni'
+                    : '$totalPenghuni penghuni terdaftar',
+                style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+              ),
+              const SizedBox(height: 16),
+            ],
+          ),
         ),
       ),
     );
