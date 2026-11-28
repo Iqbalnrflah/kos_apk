@@ -614,3 +614,13 @@ app.post("/midtrans/notification", async (req, res) => {
     return res.status(500).json({ status: "error", message: error.message });
   }
 });
+
+// ========================================
+// MENJALANKAN SERVER KOSTPAY
+// ========================================
+
+const PORT = process.env.PORT || 8080;
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`KostPay Backend berjalan di port ${PORT}`);
+});
