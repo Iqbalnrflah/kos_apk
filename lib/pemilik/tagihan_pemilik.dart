@@ -611,6 +611,7 @@ class _DaftarPenghuniKosPageState
                                     data: item,
                                     kosId: widget.kosId,
                                     kamarId: kamarId,
+                                    tagihanId: doc.id,
                                   ),
                                 ),
                               );

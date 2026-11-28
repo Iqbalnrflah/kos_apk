@@ -493,168 +493,124 @@ app.post("/pembayaran/create", async (req, res) => {
 // WEBHOOK NOTIFIKASI MIDTRANS
 // ========================================
 
+// Nama metode untuk riwayat
+function namaMetode(r) {
+  const tipe = r.payment_type;
+  if (tipe === "qris") return "QRIS";
+  if (tipe === "gopay") return "E-Wallet - GoPay";
+  if (tipe === "shopeepay") return "E-Wallet - ShopeePay";
+  if (tipe === "bank_transfer") {
+    const bank = (r.va_numbers && r.va_numbers[0] && r.va_numbers[0].bank) || "";
+    return bank ? `Transfer Bank - ${String(bank).toUpperCase()}` : "Transfer Bank";
+  }
+  if (tipe === "echannel") return "Transfer Bank - Mandiri";
+  return tipe || "Midtrans";
+}
+
 app.post("/midtrans/notification", async (req, res) => {
   try {
     const orderId = req.body.order_id;
-
     if (!orderId) {
-      return res.status(400).json({
-        status: "error",
-        message: "Order ID tidak ditemukan.",
-      });
+      return res.status(400).json({ status: "error", message: "Order ID tidak ditemukan." });
     }
-
-    // Verifikasi status langsung ke server Midtrans.
-    const statusResponse = await coreApi.transaction.status(orderId);
-
-    const status = statusResponse.transaction_status;
-    const fraudStatus = statusResponse.fraud_status;
-
-    const berhasil =
-      status === "settlement" ||
-      (status === "capture" && fraudStatus === "accept");
 
     const transaksiRef = db.collection("transaksi").doc(orderId);
 
+    // Bukan transaksi kita (misalnya tes dari dashboard): balas 200 agar tidak diulang.
+    if (!(await transaksiRef.get()).exists) {
+      return res.status(200).json({ status: "ignored" });
+    }
+
+    // Status asli dari server Midtrans
+    const sr = await coreApi.transaction.status(orderId);
+    const status = sr.transaction_status;
+    const fraudStatus = sr.fraud_status;
+    const berhasil =
+      status === "settlement" || (status === "capture" && fraudStatus === "accept");
+
     await db.runTransaction(async (transaction) => {
+      // --- SEMUA BACAAN DULU ---
       const transaksiSnap = await transaction.get(transaksiRef);
+      if (!transaksiSnap.exists) return;
+      const t = transaksiSnap.data();
+      if (t.applied === true) return; // jangan proses dua kali
 
-      if (!transaksiSnap.exists) {
-        throw new Error("Data transaksi tidak ditemukan.");
-      }
+      const tagihanRef = db.collection("tagihan").doc(t.tagihanId);
+      const kamarRef = db
+        .collection("kost").doc(t.kosId)
+        .collection("kamar").doc(t.kamarId);
 
-      const transaksiData = transaksiSnap.data();
-
-      // Jangan memproses pembayaran yang sama dua kali.
-      if (transaksiData.applied === true) {
-        return;
-      }
-
-      const tagihanRef = db
-        .collection("tagihan")
-        .doc(transaksiData.tagihanId);
-
-      const tagihanSnap = await transaction.get(tagihanRef);
-
-      if (!tagihanSnap.exists) {
-        throw new Error("Data tagihan tidak ditemukan.");
-      }
+      const [tagihanSnap, kamarSnap] = await Promise.all([
+        transaction.get(tagihanRef),
+        transaction.get(kamarRef),
+      ]);
+      if (!tagihanSnap.exists) throw new Error("Data tagihan tidak ditemukan.");
 
       const tagihan = tagihanSnap.data();
+      const kamar = kamarSnap.exists ? kamarSnap.data() : {};
 
-      if (berhasil) {
-        const jumlah = Number(transaksiData.jumlah);
-        const sisaLama = Number(tagihan.sisa_tagihan);
-
-        if (jumlah > sisaLama) {
-          throw new Error("Pembayaran melebihi sisa tagihan.");
-        }
-
-        const jumlahDibayar =
-          Number(tagihan.jumlah_dibayar || 0) + jumlah;
-
-        const sisaBaru = sisaLama - jumlah;
-
-        transaction.update(tagihanRef, {
-          jumlah_dibayar: jumlahDibayar,
-          sisa_tagihan: sisaBaru,
-          status: sisaBaru <= 0 ? "lunas" : "sebagian",
-          updated_at: FieldValue.serverTimestamp(),
-        });
-
-        transaction.update(transaksiRef, {
-          status: status,
-          applied: true,
-          paid_at: FieldValue.serverTimestamp(),
-        });
-
-      } else {
+      // --- BELUM BERHASIL: simpan status saja ---
+      if (!berhasil) {
         transaction.update(transaksiRef, {
           status: status,
           fraud_status: fraudStatus || null,
           updated_at: FieldValue.serverTimestamp(),
         });
+        return;
       }
+
+      // --- BERHASIL ---
+      const jumlah = Number(t.jumlah);
+
+      if (Math.round(Number(sr.gross_amount)) !== jumlah) {
+        throw new Error("Nominal Midtrans tidak cocok dengan transaksi.");
+      }
+
+      const sisaLama = Number(tagihan.sisa_tagihan);
+      if (jumlah > sisaLama) throw new Error("Pembayaran melebihi sisa tagihan.");
+
+      const sisaBaru = sisaLama - jumlah;
+      const lunas = sisaBaru <= 0;
+
+      transaction.update(tagihanRef, {
+        jumlah_dibayar: Number(tagihan.jumlah_dibayar || 0) + jumlah,
+        sisa_tagihan: sisaBaru,
+        status: lunas ? "lunas" : "sebagian",
+        updated_at: FieldValue.serverTimestamp(),
+      });
+
+      transaction.update(transaksiRef, {
+        status: status,
+        applied: true,
+        paid_at: FieldValue.serverTimestamp(),
+      });
+
+      // Catatan pembayaran untuk Riwayat & Notifikasi pemilik.
+      // Sengaja TANPA jatuh_tempo agar tidak dianggap tagihan jatuh tempo.
+      transaction.set(db.collection("pembayaran").doc(orderId), {
+        order_id: orderId,
+        tagihanId: t.tagihanId,
+        periode: tagihan.periode || "",
+        penghuni_nama: kamar.penghuni_nama || "",
+        penghuni_phone: kamar.penghuni_phone || "",
+        kosId: t.kosId,
+        kamarId: t.kamarId,
+        userId: t.userId,
+        ownerId: tagihan.ownerId || "",
+        nama_kos: tagihan.nama_kos || "",
+        nama_kamar: tagihan.nama_kamar || (kamar.No_Kamar ? `Kamar ${kamar.No_Kamar}` : ""),
+        jumlah_bayar: jumlah,
+        total_tagihan: Number(tagihan.total_tagihan || 0),
+        sisa_tagihan: sisaBaru,
+        status: lunas ? "Lunas" : "Belum Lunas",
+        metode: namaMetode(sr),
+        tanggal_bayar: FieldValue.serverTimestamp(),
+      });
     });
 
-    return res.status(200).json({
-      status: "success",
-      message: "Notifikasi berhasil diproses.",
-    });
-
+    return res.status(200).json({ status: "success", message: "Notifikasi berhasil diproses." });
   } catch (error) {
     console.error("Midtrans notification error:", error);
-
-    return res.status(500).json({
-      status: "error",
-      message: error.message,
-    });
+    return res.status(500).json({ status: "error", message: error.message });
   }
-});
-
-
-// ========================================
-// TES BACKEND
-// ========================================
-
-app.get("/", (req, res) => {
-  res.json({
-    status: "OK",
-    message: "KostPay Backend Running",
-  });
-});
-
-// ========================================
-// TES KONEKSI FIRESTORE
-// ========================================
-
-app.get("/firebase-test", async (req, res) => {
-  try {
-    const snapshot = await db
-      .collection("kost")
-      .limit(1)
-      .get();
-
-    res.json({
-      status: "connected",
-      message: "Firebase Firestore berhasil terhubung",
-      dataFound: !snapshot.empty,
-    });
-
-  } catch (error) {
-    console.error("Firebase error:", error.message);
-
-    res.status(500).json({
-      status: "error",
-      message: "Koneksi Firebase gagal",
-    });
-  }
-});
-
-// ========================================
-// TES KONFIGURASI MIDTRANS
-// ========================================
-
-app.get("/midtrans-test", (req, res) => {
-  const configured =
-    !!process.env.MIDTRANS_SERVER_KEY &&
-    !!process.env.MIDTRANS_CLIENT_KEY;
-
-  res.json({
-    status: configured ? "configured" : "not_configured",
-    environment:
-      process.env.MIDTRANS_IS_PRODUCTION === "true"
-        ? "production"
-        : "sandbox",
-  });
-});
-
-// ========================================
-// JALANKAN SERVER
-// ========================================
-
-const PORT = process.env.PORT || 3000;
-
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(`KostPay Backend berjalan di port ${PORT}`);
 });

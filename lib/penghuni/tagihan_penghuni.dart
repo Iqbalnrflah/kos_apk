@@ -312,6 +312,7 @@ class _TagihanPenghuniPageState extends State<TagihanPenghuniPage> {
                               data: item,
                               kosId: kosId,
                               kamarId: kamarId,
+                              tagihanId: doc.id,
                             ),
                           ),
                         );
